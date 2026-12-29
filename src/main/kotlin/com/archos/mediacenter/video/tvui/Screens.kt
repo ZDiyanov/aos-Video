@@ -226,7 +226,7 @@ private fun Sections(list: List<Section>) {
     val memory = LocalFocus.current
     LaunchedEffect(memory.top) { if (memory.top > 0) state.scrollToItem(0) }
     CompositionLocalProvider(LocalBringIntoViewSpec provides StayPut) {
-        LazyColumn(Modifier.fillMaxSize(), state, PaddingValues(bottom = 60.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state, PaddingValues()) {
             itemsIndexed(list, { _, s -> s.key }) { i, s ->
                 Box(Modifier.fillMaxWidth().onFocusChanged {
                     if (it.hasFocus) scope.launch { state.animateScrollToItem(i, with(density) { -s.top.dp.roundToPx() }) }
@@ -368,6 +368,9 @@ private fun Home(state: TvState) {
     val lib = state.library!!
     val featured = lib.featured.ifEmpty { (lib.watching + lib.added + lib.films).take(1) }
     var at by remember { mutableIntStateOf(0) }
+    // coming from the empty page, once the first film has turned up
+    val memory = LocalFocus.current
+    LaunchedEffect(Unit) { if (memory.last.startsWith("start") || memory.want?.startsWith("start") == true) memory.want = "hero-play" }
     Sections(buildList {
         val now = featured.getOrNull(at.coerceIn(0, (featured.size - 1).coerceAtLeast(0)))
         if (now == null) add(Section("hero", 0) { Column { Bar(state, false); Spacer(Modifier.height(40.dp)) } })
@@ -564,7 +567,7 @@ private fun FilmPage(state: TvState, start: Item) {
                     listOf(
                         if (item.kind == Kind.FILE) Button("hero-match", "Find match", Icons.WAND) { state.repo.act(item, Act.MATCH) }
                         else Button("hero-fav", "Favourite", Icons.HEART, on = item.pinned) { state.favourite(item) },
-                        Button("hero-seen", "Watched", if (item.watched) Icons.CHECK else Icons.CLOCK, on = item.watched) { state.watched(item, !item.watched) },
+                        Button("hero-seen", "Watched", if (item.watched) Icons.CHECK else Icons.CIRCLE, on = item.watched) { state.watched(item, !item.watched) },
                         Button("hero-more", "More", Icons.DOTS, small = true) { state.more(item) },
                     ),
                 ),
@@ -603,7 +606,7 @@ private fun SeriesPage(state: TvState, show: Item, start: Item?) {
                     listOf(Button("hero-play", when { next == null -> "Play"; next.progress > 0f -> "Resume S${next.season}, E${next.episode}"; else -> "Play S${next.season}, E${next.episode}" }, Icons.PLAY, main = true) { next?.let { state.repo.play(it, false) } }),
                     listOf(
                         Button("hero-fav", "Favourite", Icons.HEART, on = show.pinned) { state.favourite(show) },
-                        Button("hero-seen", "Watched", if (show.watched) Icons.CHECK else Icons.CLOCK, on = show.watched) { state.watched(show, !show.watched) },
+                        Button("hero-seen", "Watched", if (show.watched) Icons.CHECK else Icons.CIRCLE, on = show.watched) { state.watched(show, !show.watched) },
                         Button("hero-more", "More", Icons.DOTS, small = true) { state.more(show) },
                     ),
                 ),
@@ -654,7 +657,7 @@ private fun CollectionPage(state: TvState, start: Item) {
                 listOf(
                     listOf(Button("hero-play", if ((next?.progress ?: 0f) > 0f) "Resume" else "Play", Icons.PLAY, main = true) { next?.let { state.repo.play(it, false) } }),
                     listOf(
-                        Button("hero-seen", "Watched", if (item.watched) Icons.CHECK else Icons.CLOCK, on = item.watched) { state.watched(item, !item.watched) },
+                        Button("hero-seen", "Watched", if (item.watched) Icons.CHECK else Icons.CIRCLE, on = item.watched) { state.watched(item, !item.watched) },
                         Button("hero-more", "More", Icons.DOTS, small = true) { state.more(item) },
                     ),
                 ),

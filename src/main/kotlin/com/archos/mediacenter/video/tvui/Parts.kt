@@ -102,6 +102,7 @@ object Icons {
     const val INFO = "M12 10.5v8.5M12 5.6v.1"
     const val RESTART = "M5 12a7 7 0 1 0 2.2-5.1M5 4v4.5h4.5"
     const val CHECK = "M5 12.5l4.6 4.6L19 7.5"
+    const val CIRCLE = "M12 4.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 0 0-15Z"
     const val HEART = "M12 20.2C12 20.2 3.8 15.4 3.8 9.5A4.4 4.4 0 0 1 12 7.3A4.4 4.4 0 0 1 20.2 9.5C20.2 15.4 12 20.2 12 20.2Z"
     const val SCREEN = "M3 5h18v12H3ZM8.5 20.5h7"
     const val HDR = "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8ZM12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"
@@ -277,12 +278,13 @@ fun Tile(item: Item, id: String, resume: Boolean, onHold: (() -> Unit)?, onFocus
         Column {
             Box(Modifier.size(346.dp, 195.dp).ring(on, 16)) {
                 Box(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).background(Brush.linearGradient(listOf(Color(0xFF46464A), Color(0xFF2F2F33))))) {
-                    val wide = item.backdrop
+                    val icon = if (item.kind == Kind.COLLECTION) Icons.STACK else Icons.FILM
                     when {
-                        wide != null -> Picture(wide, 346, 195, Modifier.fillMaxSize())
+                        // the icon stays underneath in case the picture cannot be read
+                        item.backdrop != null -> { Mark(icon, 62, Color(0x40A9A9AD), 1.3f, modifier = Modifier.align(Alignment.Center)); Picture(item.backdrop, 346, 195, Modifier.fillMaxSize()) }
                         // no wide picture yet: a slice of the poster, or a plain icon
                         item.poster != null -> Picture(item.poster, 346, 195, Modifier.fillMaxSize(), Alignment.TopCenter)
-                        else -> Mark(if (item.kind == Kind.COLLECTION) Icons.STACK else Icons.FILM, 62, Color(0xFFA9A9AD), 1.3f, modifier = Modifier.align(Alignment.Center))
+                        else -> Mark(icon, 62, Color(0xFFA9A9AD), 1.3f, modifier = Modifier.align(Alignment.Center))
                     }
                     if (item.progress > 0f) {
                         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(60.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99080810)))))

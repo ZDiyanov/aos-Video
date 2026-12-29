@@ -15,8 +15,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -28,6 +31,19 @@ object Pictures {
     }
 
     fun ready(key: String): Bitmap? = memory.get(key)
+
+    /** Fetches a picture the library knows about but that is not on the disk yet; false if it could not. */
+    var fetch: ((String) -> Boolean)? = null
+    private val missing = ConcurrentHashMap.newKeySet<String>()
+    private val few = Semaphore(3)
+
+    private suspend fun here(path: String): Boolean {
+        if (File(path).exists()) return true
+        if (path in missing) return false
+        val got = few.withPermit { File(path).exists() || runCatching { fetch?.invoke(path) }.getOrNull() == true }
+        if (!got) missing.add(path) // not asked for again until the app is opened anew
+        return got
+    }
 
     /** smallest copy that still covers w x h */
     fun decode(path: String, w: Int, h: Int): Bitmap? {
@@ -43,6 +59,7 @@ object Pictures {
     }
 
     suspend fun tile(path: String, w: Int, h: Int): Bitmap? = ready("$path@$w") ?: withContext(Dispatchers.IO) {
+        if (!here(path)) return@withContext null
         runCatching { decode(path, w, h) }.getOrNull()?.also { memory.put("$path@$w", it) }
     }
 
@@ -50,6 +67,7 @@ object Pictures {
     suspend fun splash(context: Context, path: String, bar: Boolean): Bitmap? {
         val key = "$path#$bar"
         return ready(key) ?: withContext(Dispatchers.IO) {
+            if (!here(path)) return@withContext null
             runCatching {
                 val dir = File(context.cacheDir, "tvui-splash").apply { mkdirs() }
                 val f = File(dir, "3-${path.hashCode().toUInt()}-${File(path).lastModified()}-${if (bar) 1 else 0}.jpg")

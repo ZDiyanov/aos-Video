@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.text.format.DateFormat
 import android.text.format.Formatter
+import android.util.Log
 import com.archos.filecorelibrary.NetworkInitialization
 import com.archos.mediacenter.utils.ISO639codes
 import com.archos.mediacenter.video.R
@@ -60,17 +61,21 @@ import com.archos.mediaprovider.video.NetworkScannerReceiver
 import com.archos.mediaprovider.video.VideoStore
 import com.archos.mediascraper.AutoScrapeService
 import com.archos.mediascraper.EpisodeTags
+import com.archos.mediascraper.ScraperImage
 import com.archos.mediascraper.VideoTags
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /** Feeds the new screens from the lists, player and actions Nova already has. Nothing is stored here. */
 class NovaRepo(private val activity: Activity) : TvRepo {
 
     private val extra = arrayOf(
-        "genres", "date_added", "width", "height",
+        "genres", "date_added", "width", "height", "bd_large_url",
         VideoStore.Video.VideoColumns.ARCHOS_VIDEO_FOURCC_CODEC,
         VideoStore.Video.VideoColumns.ARCHOS_AUDIO_WAVE_CODEC,
         VideoStore.Video.VideoColumns.ARCHOS_CALCULATED_VIDEO_FORMAT,
@@ -78,6 +83,23 @@ class NovaRepo(private val activity: Activity) : TvRepo {
         VideoStore.Video.VideoColumns.ARCHOS_GUESSED_VIDEO_FORMAT,
         VideoStore.Video.VideoColumns.ARCHOS_GUESSED_AUDIO_FORMAT,
     )
+
+    // Nova only keeps the address of some wide pictures and gets the file when a page is opened.
+    // The new screens show them everywhere, so the ones that are missing are fetched with Nova's own downloader.
+    private val addresses = ConcurrentHashMap<String, Pair<String, ScraperImage.Type>>()
+
+    init {
+        val app = activity.applicationContext
+        Pictures.fetch = { file ->
+            addresses[file]?.let { (url, type) ->
+                ScraperImage(type, null).run { largeFile = file; largeUrl = url; download(app) }
+            } == true
+        }
+    }
+
+    private fun remember(file: String, url: String?, type: ScraperImage.Type) { if (url != null) addresses[file] = url to type }
+
+    private fun Cursor.backdrop(type: ScraperImage.Type): String? = text("bd_large_file")?.also { remember(it, text("bd_large_url"), type) }
 
     /** Loaders must be made on the main thread, but their query runs off it. */
     private suspend fun <T> read(more: Array<String>, make: () -> VideoLoader, bind: (Cursor) -> T): List<T> {
@@ -102,31 +124,37 @@ class NovaRepo(private val activity: Activity) : TvRepo {
         }
     }
 
-    override suspend fun library(): Library {
-        val films = videos { MoviesLoader(activity, true) }
-        val shows = shows()
-        return Library(
-            watching = videos { WatchingUpNextLoader(activity) },
-            added = videos { LastAddedLoader(activity) },
-            played = videos { LastPlayedLoader(activity) },
-            films = films,
-            shows = shows,
-            collections = collections(),
-            unmatched = read(emptyArray(), { NonScrapedVideosLoader(activity) }) { 1 }.size,
-        )
+    override suspend fun library(): Library = Library(
+        watching = safe("watching") { videos { WatchingUpNextLoader(activity) } },
+        added = safe("added") { videos { LastAddedLoader(activity) } },
+        played = safe("played") { videos { LastPlayedLoader(activity) } },
+        films = safe("films") { videos { MoviesLoader(activity, true) } },
+        shows = safe("series") { shows() },
+        collections = safe("collections") { collections() },
+        unmatched = safe("not matched") { read(emptyArray(), { NonScrapedVideosLoader(activity) }) { 1 } }.size,
+    )
+
+    /** one list that cannot be read must not take the others with it */
+    private suspend fun <T> safe(name: String, read: suspend () -> List<T>): List<T> = try {
+        read()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e("NovaTvUi", "could not read $name", e)
+        emptyList()
     }
 
     private suspend fun shows(): List<Item> {
         val mapper = TvshowCursorMapper()
         var bound = false
-        return read(arrayOf("genres", "bd_large_file", "date_added"), { AllTvshowsLoader(activity) }) { c ->
+        return read(arrayOf("genres", "bd_large_file", "bd_large_url", "date_added"), { AllTvshowsLoader(activity) }) { c ->
             if (!bound) { mapper.bindColumns(c); bound = true }
             val s = mapper.bind(c) as Tvshow
             val genres = split(c.text("genres"))
             Item(
                 key = "s${s.tvshowId}", kind = Kind.SHOW, title = s.name.orEmpty(),
                 sub = line(s.year.toString(), genres.firstOrNull(), count(s.episodeCount, "episode")),
-                note = s.plot.orEmpty(), backdrop = c.text("bd_large_file"), poster = path(s.posterUri),
+                note = s.plot.orEmpty(), backdrop = c.backdrop(ScraperImage.Type.SHOW_BACKDROP), poster = path(s.posterUri),
                 watched = s.episodeCount > 0 && s.episodeWatchedCount >= s.episodeCount, pinned = s.isPinned,
                 left = line(count(s.seasonCount, "season"), count(s.episodeCount, "episode")),
                 year = s.year, genres = genres, rating = s.rating, age = s.contentRating.orEmpty(),
@@ -138,13 +166,13 @@ class NovaRepo(private val activity: Activity) : TvRepo {
     private suspend fun collections(): List<Item> {
         val mapper = CollectionCursorMapper()
         var bound = false
-        return read(emptyArray(), { AllCollectionsLoader(activity) }) { c ->
+        return read(arrayOf(VideoStore.Video.VideoColumns.SCRAPER_C_BACKDROP_LARGE_URL), { AllCollectionsLoader(activity) }) { c ->
             if (!bound) { mapper.bindColumns(c); bound = true }
             val s = mapper.bind(c) as Collection
             Item(
                 key = "c${s.collectionId}", kind = Kind.COLLECTION, title = s.name.orEmpty(),
                 sub = "${count(s.movieCollectionCount, "film")}, ${s.movieCollectionWatchedCount} watched",
-                note = s.plot.orEmpty(), backdrop = path(s.backdropUri), poster = path(s.posterUri),
+                note = s.plot.orEmpty(), backdrop = path(s.backdropUri)?.also { remember(it, c.text(VideoStore.Video.VideoColumns.SCRAPER_C_BACKDROP_LARGE_URL), ScraperImage.Type.COLLECTION_BACKDROP) }, poster = path(s.posterUri),
                 watched = s.movieCollectionCount > 0 && s.movieCollectionWatchedCount >= s.movieCollectionCount,
                 source = s,
             )
@@ -165,7 +193,7 @@ class NovaRepo(private val activity: Activity) : TvRepo {
         val base = Item(
             key = "v${v.id}", kind = Kind.FILE, title = v.name.orEmpty().ifEmpty { v.filenameNonCryptic.orEmpty() },
             sub = line(length(minutes), if (v.size > 0) Formatter.formatFileSize(activity, v.size) else null),
-            backdrop = c.text("bd_large_file"), poster = path(v.posterUri), tags = tags(v, c),
+            backdrop = c.backdrop(if (v is Episode) ScraperImage.Type.SHOW_BACKDROP else ScraperImage.Type.MOVIE_BACKDROP), poster = path(v.posterUri), tags = tags(v, c),
             progress = part, left = if (part > 0f) length(((duration - v.resumeMs) / 60000).coerceAtLeast(1)) + " left" else "",
             watched = v.isWatched || end, genres = genres, minutes = minutes, added = c.number("date_added"),
             files = v.occurencies.coerceAtLeast(1), source = v,
@@ -180,7 +208,7 @@ class NovaRepo(private val activity: Activity) : TvRepo {
                 sub = line("S${v.seasonNumber}, E${v.episodeNumber}", v.episodeName, length(minutes)),
                 note = v.descriptionBody.orEmpty(), season = v.seasonNumber, episode = v.episodeNumber,
                 rating = v.episodeRating, age = v.contentRating.orEmpty(),
-                still = path(v.pictureUri),
+                still = path(v.pictureUri)?.takeIf { File(it).exists() },
                 showId = c.number(VideoStore.Video.VideoColumns.SCRAPER_SHOW_ID),
             )
             else -> base
