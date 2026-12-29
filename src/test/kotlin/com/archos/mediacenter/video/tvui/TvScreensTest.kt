@@ -10,6 +10,7 @@ import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -18,7 +19,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestRule
 import org.junit.runner.RunWith
+import org.junit.runners.model.Statement
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -30,7 +33,11 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = Application::class, sdk = [34], qualifiers = "w960dp-h540dp-land-television-xhdpi-keyshidden-dpad")
 class TvScreensTest {
-    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    // a TV with a remote, not a touch screen
+    @get:Rule(order = 0) val remote = TestRule { base, _ ->
+        object : Statement() { override fun evaluate() { InstrumentationRegistry.getInstrumentation().setInTouchMode(false); base.evaluate() } }
+    }
+    @get:Rule(order = 1) val rule = createAndroidComposeRule<ComponentActivity>()
     private lateinit var state: TvState
     private val done = ArrayList<String>()
 
