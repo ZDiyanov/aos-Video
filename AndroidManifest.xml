@@ -1572,6 +1572,14 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:taskAffinity="archos.task.video"
+            android:theme="@style/MyLeanbackTheme.Launcher" />
+
+        <!-- the new TV home; Nova's own one above opens from its "Old Nova screens" box -->
+        <activity
+            android:name="com.archos.mediacenter.video.tvui.TvHomeActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="archos.task.video"
             android:theme="@style/MyLeanbackTheme.Launcher">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
