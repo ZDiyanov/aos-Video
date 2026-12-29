@@ -1,0 +1,142 @@
+# Builds Nova with the new TV screens as a separate debug app ("Nova new look") that can be
+# installed next to the normal Nova. Based on the AV1 test build; only runs on new-tv-ui.
+name: New TV look
+
+on:
+  push:
+    branches: [ new-tv-ui ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: new-tv-ui
+  cancel-in-progress: true
+
+env:
+  VIDEO: https://github.com/${{ github.repository }}
+
+jobs:
+  screens:
+    name: Compile and draw the screens
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - &java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - &sources
+        name: Get the Nova sources
+        run: |
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo | sudo tee /usr/local/bin/repo > /dev/null
+          sudo chmod a+x /usr/local/bin/repo
+          git config --global user.name ci
+          git config --global user.email ci@localhost
+          git config --global color.ui false
+          mkdir nova && cd nova
+          repo init -u https://github.com/nova-video-player/aos-AVP -b nova --depth=1
+          repo sync -c --no-tags -j8
+          git -C Video fetch --depth=1 "$VIDEO" "$GITHUB_SHA"
+          git -C Video checkout -q FETCH_HEAD
+          test -f Video/src/main/kotlin/com/archos/mediacenter/video/tvui/Screens.kt
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+            ~/.m2
+          key: gradle-${{ github.sha }}
+          restore-keys: gradle-
+
+      - name: Compile
+        working-directory: nova/Video
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon --console=plain -Dorg.gradle.jvmargs=-Xmx5g :compileNoamazonDebugKotlin :compileNoamazonDebugJavaWithJavac -x :MediaLib:ndkBuild 2>&1 | tee ../../log.txt
+
+      - name: Walk the screens
+        working-directory: nova/Video
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon --console=plain -Dorg.gradle.jvmargs=-Xmx5g :testNoamazonDebugUnitTest --tests 'com.archos.mediacenter.video.tvui.*' -x :MediaLib:ndkBuild 2>&1 | tee -a ../../log.txt
+
+      - name: Keep the pictures and the log on the ci-output branch
+        if: always()
+        run: |
+          mkdir out && cd out && git init -q -b ci-output
+          (grep -nE '^e: |error:|FAILED|What went wrong|Caused by|AssertionError|Exception' -A4 ../log.txt | head -n 400) > errors.txt || true
+          tail -n 400 ../log.txt > log-end.txt || true
+          echo "$GITHUB_SHA ${{ job.status }}" > status.txt
+          cp ../nova/Video/build/tvui/*.png . 2>/dev/null || true
+          git add -A && git commit -q -m "Output of $GITHUB_SHA"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-output
+
+  apk:
+    name: Build the TV app
+    needs: screens
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - *java
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nasm meson ninja-build build-essential pkg-config
+
+      - *sources
+
+      - name: Give the test app its own identity
+        working-directory: nova
+        run: |
+          sed -i 's/applicationId = "org.courville.nova"/applicationId = "org.courville.nova.newlook"/' Video/build.gradle
+          sed -i '/android:sharedUserId=/d; /android:sharedUserMaxSdkVersion=/d' Video/AndroidManifest.xml
+          sed -i 's/com\.archos\.media\.videocommunity/com.archos.media.videonewlook/g; s/com\.archos\.media\.scrapercommunity/com.archos.media.scrapernewlook/g; s/browser\.SearchProviderVideocommunity/browser.SearchProviderVideonewlook/g' \
+            Video/AndroidManifest.xml Video/res/xml/searchable_video.xml MediaLib/src/com/archos/mediaprovider/ArchosMediaCommon.java
+          sed -i 's/"org\.courville\.nova\.provider"/"org.courville.nova.newlook.provider"/' Video/src/main/java/com/archos/mediacenter/video/utils/PlayUtils.java
+          sed -i 's#Android/data/org\.courville\.nova/#Android/data/org.courville.nova.newlook/#' \
+            FileCoreLibrary/src/com/archos/filecorelibrary/FileUtilsQ.java FileCoreLibrary/src/com/archos/filecorelibrary/samba/SambaConfiguration.java
+          sed -i 's#<string name="nova">[^<]*</string>#<string name="nova">Nova new look</string>#' Video/res/values/donottranslate.xml
+          grep -q 'applicationId = "org.courville.nova.newlook"' Video/build.gradle
+          grep -q 'Nova new look' Video/res/values/donottranslate.xml
+          ! grep -nE 'sharedUserId|videocommunity|scrapercommunity|SearchProviderVideocommunity' Video/AndroidManifest.xml
+
+      # the same throwaway test key every time, so a new build installs over the last one and keeps its library
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: new-look-test-key
+
+      - name: Make the test key once
+        run: |
+          mkdir -p ~/.android && cd ~/.android
+          test -f debug.keystore || keytool -genkeypair -keystore debug.keystore -storetype PKCS12 -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10950 -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Build
+        working-directory: nova/Video
+        env:
+          NDK_CPU_X86: '0'
+          NDK_CPU_X86_64: '0'
+          MAKE_JOBS: '4'
+        run: ./gradlew --no-daemon -Dorg.gradle.jvmargs=-Xmx5g :packageNoamazonDebug
+
+      - name: Collect the APKs
+        run: |
+          mkdir apk
+          for abi in armeabi-v7a arm64-v8a; do
+            f=$(find nova/Video/build/outputs nova/Video/build/intermediates -name "*$abi*debug*.apk" | head -n 1)
+            cp "$f" "apk/nova-new-look-$abi.apk"
+            unzip -l "apk/nova-new-look-$abi.apk" | grep "lib/$abi/libavos"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nova-new-look
+          path: apk/*.apk
+          retention-days: 30
