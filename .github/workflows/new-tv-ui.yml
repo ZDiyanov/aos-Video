@@ -5,6 +5,7 @@ name: New TV look
 on:
   push:
     branches: [ new-tv-ui ]
+    paths-ignore: [ .github/workflows/new-tv-ui-start.yml ]
   workflow_dispatch:
 
 permissions:

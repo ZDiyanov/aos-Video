@@ -1,0 +1,87 @@
+# Installs the newest "Nova new look" build in an Android emulator with a few small videos,
+# presses some keys and keeps the pictures and the log on the ci-start branch.
+name: New TV look, start it
+
+on:
+  push:
+    branches: [ new-tv-ui ]
+    paths: [ .github/workflows/new-tv-ui-start.yml ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Get the app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh run list -R "$GITHUB_REPOSITORY" -w new-tv-ui.yml -s success -L 1 --json databaseId -q '.[0].databaseId')
+          gh run download "$id" -R "$GITHUB_REPOSITORY" -n nova-new-look -D apk
+          ls -l apk
+
+      - name: Make the videos and the script
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+          mkdir -p videos out
+          mk() { ffmpeg -v error -y -f lavfi -i testsrc2=size=$2:rate=24:duration=$3 -f lavfi -i sine=frequency=300:duration=$3 -f lavfi -i sine=frequency=500:duration=$3 \
+            -map 0 -map 1 -map 2 -c:v libx264 -preset ultrafast -crf 40 -pix_fmt yuv420p -c:a:0 ac3 -c:a:1 aac -metadata:s:a:0 language=bul -metadata:s:a:1 language=eng "videos/$1.mkv"; }
+          mk "Sintel (2010)" 1920x816 120; mk "Big Buck Bunny (2008)" 1920x1080 90; mk "Tears of Steel (2012)" 1280x534 90; mk "Elephants Dream (2006)" 1280x720 60
+          mk "Night of the Living Dead (1968)" 960x720 60; mk "Nosferatu (1922)" 960x720 60; mk "The Beverly Hillbillies S01E01" 640x480 60; mk "The Beverly Hillbillies S01E02" 640x480 60; mk "holiday-clip" 1280x720 30
+          cat > go.sh <<'S'
+          P=org.courville.nova.newlook
+          shot() { adb exec-out screencap -p > "out/$1.png"; echo "$1 $(adb shell pidof $P)" >> out/alive.txt; }
+          key() { for k in "$@"; do adb shell input keyevent $k; sleep 1; done; }
+          adb shell wm size 1920x1080; adb shell wm density 320
+          adb shell settings put system accelerometer_rotation 0
+          for f in videos/*.mkv; do adb push "$f" /sdcard/Movies/ > /dev/null; done
+          adb shell content call --method scan_volume --uri content://media --arg external_primary
+          adb install -g apk/nova-new-look-arm64-v8a.apk
+          adb shell appops set $P MANAGE_EXTERNAL_STORAGE allow
+          adb logcat -c
+          adb shell am start -W -n $P/com.archos.mediacenter.video.tvui.TvHomeActivity
+          sleep 20; shot 01-start
+          sleep 75; shot 02-after-scan
+          adb shell am force-stop $P; adb shell am start -W -n $P/com.archos.mediacenter.video.tvui.TvHomeActivity
+          sleep 25; shot 03-second-start
+          key 20 20; sleep 3; shot 04-row
+          key 23; sleep 8; shot 05-page
+          key 20 20 20; sleep 3; shot 06-page-below
+          key 4; sleep 2; key 4; sleep 2; key 19 22; key 23; sleep 5; shot 07-films
+          key 20 20 23; sleep 5; key 23; sleep 12; shot 08-playing
+          key 4; sleep 2; key 4; sleep 5; shot 09-after-playing
+          adb shell am start -n $P/com.archos.mediacenter.video.tvui.TvHomeActivity; sleep 5; shot 10-home-again
+          adb logcat -d > logcat.txt
+          grep -E 'NovaTvUi|FATAL|AndroidRuntime|SQLiteException' logcat.txt | head -n 200 > out/errors.txt
+          grep -iE 'scrape|tmdb|SQLite' logcat.txt | grep -E ' [WE] ' | head -n 60 > out/warnings.txt
+          true
+          S
+          sed -i 's/^          //' go.sh
+
+      - name: Allow the emulator to run fast
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          ram-size: 3072M
+          disk-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash go.sh
+
+      - name: Keep the pictures
+        if: always()
+        run: |
+          cd out && git init -q -b ci-start && git config user.name ci && git config user.email ci@localhost
+          echo "$GITHUB_SHA ${{ job.status }}" > status.txt
+          git add -A && git commit -q -m "Start of $GITHUB_SHA"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-start
