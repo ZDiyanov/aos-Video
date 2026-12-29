@@ -160,7 +160,7 @@ class TvScreensTest {
 
     @Test fun sortPanel() {
         rule.runOnUiThread { state.tab(Tab.FILMS) }; settle()
-        press(down, ok); shot("films-sort"); assertTrue(state.panel != null)
+        press(down, left, ok); shot("films-sort"); assertTrue(state.panel != null)
         press(down, down, ok); settle(); assertNull(state.panel); assertEquals("Year", state.sort)
     }
 
@@ -176,7 +176,7 @@ class TvScreensTest {
         rule.runOnUiThread { state.tab(Tab.COLLECTIONS) }; shot("collections")
         rule.runOnUiThread { state.open(state.library!!.collections[1]) }; shot("collection")
         rule.runOnUiThread { state.tab(Tab.FILES) }; shot("files")
-        rule.runOnUiThread { state.library = Library(); state.tab(Tab.HOME) }; shot("empty")
-        rule.runOnUiThread { state.textSize = 1.25f; state.refresh() }; shot("home-larger-text")
+        rule.runOnUiThread { state.library = Library(); state.tab(Tab.HOME) }; shot("empty"); assertTrue(here, here.startsWith("start"))
+        rule.runOnUiThread { state.textSize = 1.25f; state.refresh() }; shot("home-larger-text"); assertEquals("hero-play", here)
     }
 }
