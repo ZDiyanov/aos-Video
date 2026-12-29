@@ -52,12 +52,17 @@ jobs:
           key 20 20; sleep 3; shot 04-row
           key 23; sleep 8; shot 05-page
           key 20 20 20; sleep 3; shot 06-page-below
-          key 4; sleep 2; key 4; sleep 2; key 19 22; key 23; sleep 5; shot 07-films
-          key 20 20 23; sleep 5; key 23; sleep 12; shot 08-playing
+          key 4; sleep 2; key 4; sleep 2; key 19 22 23; sleep 5; key 20 20; sleep 2; shot 07-films
+          key 23; sleep 6; shot 08a-page; key 23; sleep 12; shot 08-playing
           key 4; sleep 2; key 4; sleep 5; shot 09-after-playing
           adb shell am start -n $P/com.archos.mediacenter.video.tvui.TvHomeActivity; sleep 5; shot 10-home-again
-          adb logcat -d > logcat.txt
-          grep -E 'NovaTvUi|FATAL|AndroidRuntime|SQLiteException' logcat.txt | head -n 200 > out/errors.txt
+          key 20 20 20 20; sleep 4; shot 11-series
+          # the same file straight in Nova's own player, without the new screens
+          id=$(adb shell content query --uri content://media/external/video/media --projection _id | tail -1 | sed 's/.*_id=//' | tr -d '\r')
+          adb shell am start -W -a android.intent.action.VIEW -d content://media/external/video/media/$id -t video/x-matroska $P; sleep 12; shot 12-player-alone
+          adb logcat -d -b all > logcat.txt
+          grep -E 'am_crash|am_proc_died|am_kill|Fatal signal|has died| F DEBUG|libc +: ' logcat.txt | grep -vE 'gms|vending' | head -n 120 > out/deaths.txt
+          grep -E 'NovaTvUi|FATAL| E AndroidRuntime|SQLiteException' logcat.txt | head -n 200 > out/errors.txt
           grep -iE 'scrape|tmdb|SQLite' logcat.txt | grep -E ' [WE] ' | head -n 60 > out/warnings.txt
           true
           S
@@ -73,6 +78,7 @@ jobs:
           api-level: 30
           target: google_apis
           arch: x86_64
+          profile: pixel_c
           ram-size: 3072M
           disk-size: 4096M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
