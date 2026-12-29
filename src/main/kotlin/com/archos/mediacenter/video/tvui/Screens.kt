@@ -541,7 +541,7 @@ private fun MutableList<Section>.about(item: Item, d: Details?, t: Tracks?) {
                             else -> t.sound.take(6).map { InfoLine(if (it.format == "Dolby Atmos") Icons.DOME else Icons.WAVE, it.language, "${it.format} ${it.channels}".trim()) } +
                                 InfoLine(Icons.SUBS, "Subtitles", t.subtitles.joinToString(", ").ifEmpty { "None" })
                         }, Modifier.weight(1f))
-                    }
+                    } else Spacer(Modifier.weight(1f))
                 }
             }
         }

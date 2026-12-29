@@ -67,8 +67,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 
 /** Feeds the new screens from the lists, player and actions Nova already has. Nothing is stored here. */
@@ -151,13 +153,14 @@ class NovaRepo(private val activity: Activity) : TvRepo {
             if (!bound) { mapper.bindColumns(c); bound = true }
             val s = mapper.bind(c) as Tvshow
             val genres = split(c.text("genres"))
+            val year = premiered(c.number(VideoStore.Video.VideoColumns.SCRAPER_S_PREMIERED))
             Item(
                 key = "s${s.tvshowId}", kind = Kind.SHOW, title = s.name.orEmpty(),
-                sub = line(s.year.toString(), genres.firstOrNull(), count(s.episodeCount, "episode")),
+                sub = line(year.toString(), genres.firstOrNull(), count(s.episodeCount, "episode")),
                 note = s.plot.orEmpty(), backdrop = c.backdrop(ScraperImage.Type.SHOW_BACKDROP), poster = path(s.posterUri),
                 watched = s.episodeCount > 0 && s.episodeWatchedCount >= s.episodeCount, pinned = s.isPinned,
                 left = line(count(s.seasonCount, "season"), count(s.episodeCount, "episode")),
-                year = s.year, genres = genres, rating = s.rating, age = s.contentRating.orEmpty(),
+                year = year, genres = genres, rating = s.rating, age = s.contentRating.orEmpty(),
                 added = c.number("date_added"), showId = s.tvshowId, source = s,
             )
         }
@@ -280,7 +283,8 @@ class NovaRepo(private val activity: Activity) : TvRepo {
             cast = actors.entries.map { Person(it.key.orEmpty(), it.value.orEmpty()) }.filter { it.name.isNotBlank() },
             directors = tags?.directorsFormatted.orEmpty(),
             writers = tags?.writersFormatted.orEmpty(),
-            studios = (tags as? VideoTags)?.studiosFormatted.orEmpty(),
+            // for a series the tags can name another title's studio; the library list has the right one
+            studios = ((item.source as? Tvshow)?.studio ?: (tags as? VideoTags)?.studiosFormatted).orEmpty(),
             folder = v?.friendlyPath.orEmpty().substringBeforeLast('/', "").let { Uri.decode(it) },
             file = v?.fileNameWithExtension.orEmpty(),
             size = v?.size?.takeIf { it > 0 }?.let { Formatter.formatFileSize(activity, it) }.orEmpty(),
@@ -397,6 +401,8 @@ class NovaRepo(private val activity: Activity) : TvRepo {
 
     private fun Cursor.text(column: String): String? = getColumnIndex(column).let { if (it < 0) null else getString(it) }?.takeIf { it.isNotBlank() }
     private fun Cursor.number(column: String): Long = getColumnIndex(column).let { if (it < 0) 0L else runCatching { getLong(it) }.getOrDefault(0L) }
+    /** Nova stores a whole date here, in milliseconds; some old entries hold just the year */
+    private fun premiered(n: Long): Int = if (n in 0..3000) n.toInt() else Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = n }.get(Calendar.YEAR)
     private fun split(s: String?): List<String> = s.orEmpty().split(',', '|').map { it.trim() }.filter { it.isNotEmpty() }
     private fun path(u: Uri?): String? = u?.path?.takeIf { it.isNotBlank() }
     private fun count(n: Int, word: String) = if (n == 1) "1 $word" else "$n ${word}s"
