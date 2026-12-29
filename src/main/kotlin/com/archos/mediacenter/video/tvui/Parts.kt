@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
@@ -187,8 +188,11 @@ fun Press(
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(memory.want, id) {
         if (memory.want == id) {
-            withFrameNanos { }
-            if (runCatching { request.requestFocus() }.isSuccess) memory.want = null
+            // the page may need a few frames before it can take the remote
+            repeat(20) {
+                withFrameNanos { }
+                if (runCatching { request.requestFocus() }.getOrDefault(false)) { memory.want = null; return@LaunchedEffect }
+            }
         }
     }
     Box(
@@ -199,6 +203,8 @@ fun Press(
                 if (it.isFocused) { memory.last = id; onFocus() }
             }
             .semantics { contentDescription = label }
+            // without this nothing can be reached after a mouse or touch, only after an arrow key
+            .focusProperties { canFocus = true }
             .combinedClickable(remember { MutableInteractionSource() }, null, onClick = onClick, onLongClick = onHold),
     ) { content(focused) }
 }
