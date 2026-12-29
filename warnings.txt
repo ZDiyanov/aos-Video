@@ -1,0 +1,5 @@
+12-29 13:33:57.414  1378  3749 W SQLiteLog: (28) double-quoted string literal: "1798378437413"
+12-29 13:33:57.414  1378  3749 W SQLiteLog: (28) double-quoted string literal: "1"
+12-29 13:33:59.714  5294  5347 W FieldDefinition: [RxCachedThreadScheduler-8] Ignoring isIndexed constraint as field also has uniqueness constraint (on just this field, and therefore SQLite will have to create an index on that. For field: bok$a@2bb6641
+12-29 13:34:43.512  1378  1904 W SQLiteLog: (28) double-quoted string literal: "1798378483512"
+12-29 13:34:43.512  1378  1904 W SQLiteLog: (28) double-quoted string literal: "1"
